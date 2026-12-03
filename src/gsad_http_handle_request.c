@@ -304,5 +304,23 @@ gsad_http_handle_request (void *cls, gsad_http_connection_t *connection,
 
   g_debug ("Handling %s request for %s", method, url);
 
+  if (str_equal (method, "OPTIONS"))
+    {
+      const gchar *origin =
+        MHD_lookup_connection_value (connection, MHD_HEADER_KIND, "Origin");
+      const gchar *requested_method = MHD_lookup_connection_value (
+        connection, MHD_HEADER_KIND, "Access-Control-Request-Method");
+      const gchar *allowed_origin = gsad_settings_get_http_cors_origin (
+        gsad_settings_get_global_settings ());
+
+      if (origin && requested_method && allowed_origin && *allowed_origin
+          && str_equal (origin, allowed_origin)
+          && (str_equal (requested_method, "GET")
+              || str_equal (requested_method, "POST")))
+        return gsad_http_send_response_for_content (
+          connection, "", MHD_HTTP_NO_CONTENT, NULL,
+          GSAD_CONTENT_TYPE_TEXT_HTML, NULL, 0);
+    }
+
   return gsad_http_handler_call (handlers, connection, con_info, NULL);
 }
