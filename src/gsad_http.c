@@ -874,6 +874,10 @@ gsad_http_add_cors_headers (gsad_http_response_t *response)
                                http_cors_origin);
       MHD_add_response_header (response, "Access-Control-Allow-Credentials",
                                "true");
+      MHD_add_response_header (response, "Access-Control-Allow-Methods",
+                               "GET, POST, OPTIONS");
+      MHD_add_response_header (response, "Access-Control-Allow-Headers",
+                               "Authorization");
     }
 }
 

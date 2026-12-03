@@ -21783,13 +21783,8 @@ renew_session_gmp (gvm_connection_t *connection,
   else
     {
       // FIXME this is currently a placeholder for JWT based session timeout
-      time_t current_time = time (NULL);
-      gsad_settings_t *gsad_global_settings =
-        gsad_settings_get_global_settings ();
-      time_t session_timeout =
-        current_time
-        + gsad_settings_get_session_timeout (gsad_global_settings) * 60;
-      message = g_strdup_printf ("%ld", session_timeout);
+      time_t session_duration = gsad_user_session_get_max_duration ();
+      message = g_strdup_printf ("%ld", session_duration);
     }
 
   html = action_result (connection, credentials, params, response_data,
