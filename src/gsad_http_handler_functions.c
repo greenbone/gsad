@@ -9,14 +9,14 @@
 #include "gsad_gmp.h"         /* for manager_connect */
 #include "gsad_gmp_auth.h"
 #include "gsad_http_handler.h"
-#include "gsad_i18n.h"         /* for accept_language_to_env_fmt */
-#include "gsad_manager.h"      /* for gsad_manager_connect_with_credentials */
-#include "gsad_params_mhd.h"   /* for params_mhd_add */
-#include "gsad_session.h"      /* for gsad_session_logout_user */
+#include "gsad_i18n.h"       /* for accept_language_to_env_fmt */
+#include "gsad_manager.h"    /* for gsad_manager_connect_with_credentials */
+#include "gsad_params_mhd.h" /* for params_mhd_add */
+#include "gsad_session.h"    /* for gsad_session_logout_user */
 #include "gsad_settings.h"
 #include "gsad_user_session.h" /* for gsad_user_session_find */
 #include "gsad_utils.h"
-#include "validator.h"         /* for gvm_validate */
+#include "validator.h" /* for gvm_validate */
 
 #include <gvm/base/networking.h>  /* for INET6_ADDRSTRLEN */
 #include <gvm/util/serverutils.h> /* for gvm_connection_t */
