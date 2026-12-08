@@ -149,12 +149,27 @@ gsad_http_request_init_handlers (gsad_settings_t *gsad_settings)
   next = gsad_http_handler_add (next, system_report_url_handler);
 
   // Create /logout handler chain.
-  gsad_http_handler_t *logout_handler =
-    gsad_http_handler_new (gsad_http_handle_get_user);
-  gsad_http_handler_add_from_func (logout_handler, gsad_http_handle_logout);
-  gsad_http_handler_t *logout_url_handler = gsad_http_url_handler_new (
-    "^/logout/?$", gsad_http_method_handler_new_get (logout_handler));
+  gsad_http_handler_t *logout_handler;
+  if (is_jwt_requested)
+    logout_handler =
+      gsad_http_method_handler_new_post_from_func (gsad_http_handle_logout);
+  else
+    {
+      logout_handler = gsad_http_handler_new (gsad_http_handle_get_user);
+      gsad_http_handler_add_from_func (logout_handler, gsad_http_handle_logout);
+      logout_handler = gsad_http_method_handler_new_get (logout_handler);
+    }
+  gsad_http_handler_t *logout_url_handler =
+    gsad_http_url_handler_new ("^/logout/?$", logout_handler);
   next = gsad_http_handler_add (next, logout_url_handler);
+
+  if (is_jwt_requested)
+    {
+      gsad_http_handler_t *refresh_handler = gsad_http_url_handler_new (
+        "^/refresh_token/?$", gsad_http_method_handler_new_post_from_func (
+                                gsad_http_handle_refresh_token));
+      next = gsad_http_handler_add (next, refresh_handler);
+    }
 
   if (!is_api_only)
     {
@@ -259,6 +274,16 @@ gsad_http_handle_request (void *cls, gsad_http_connection_t *connection,
 
           con_info = gsad_connection_info_new (METHOD_TYPE_POST, url);
 
+          if (gsad_settings_is_jwt_requested (
+                gsad_settings_get_global_settings ())
+              && (str_equal (url, "/refresh_token")
+                  || str_equal (url, "/refresh_token/")
+                  || str_equal (url, "/logout") || str_equal (url, "/logout/")))
+            {
+              *con_cls = con_info;
+              return MHD_YES;
+            }
+
           /* Freed by MHD_OPTION_NOTIFY_COMPLETED callback, free_resources. */
           struct MHD_PostProcessor *postprocessor = MHD_create_post_processor (
             connection, POST_BUFFER_SIZE, serve_post, (void *) con_info);
@@ -291,8 +316,9 @@ gsad_http_handle_request (void *cls, gsad_http_connection_t *connection,
       /* Second or later call for this request, a POST. */
       if (*upload_data_size != 0)
         {
-          MHD_post_process (gsad_connection_info_get_postprocessor (con_info),
-                            upload_data, *upload_data_size);
+          if (gsad_connection_info_get_postprocessor (con_info))
+            MHD_post_process (gsad_connection_info_get_postprocessor (con_info),
+                              upload_data, *upload_data_size);
           *upload_data_size = 0;
           return MHD_YES;
         }

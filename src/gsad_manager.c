@@ -289,3 +289,21 @@ gsad_manager_connect_with_auth_opts (gvm_connection_t *connection,
 #endif
   return 0;
 }
+
+/**
+ * @brief Connect to the manager without authenticating.
+ *
+ * @return 0 success, 4 failed to connect.
+ */
+int
+gsad_manager_connect (gvm_connection_t *connection)
+{
+  gsad_settings_t *settings = gsad_settings_get_global_settings ();
+  if (gsad_manager_open_unix_socket_connection (
+        connection, gsad_settings_get_manager_address (settings)))
+    {
+      connection->socket = -1;
+      return 4;
+    }
+  return 0;
+}

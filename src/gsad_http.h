@@ -45,6 +45,8 @@
 #define SID_COOKIE_NAME "GSAD_SID"
 
 #define REMOVE_SID "0"
+#define ACCESS_TOKEN_COOKIE_NAME "GSAD_ACCESS_TOKEN"
+#define REFRESH_TOKEN_COOKIE_NAME "GSAD_REFRESH_TOKEN"
 
 /**
  * @brief Title for "Page not found" messages.

@@ -17,6 +17,9 @@
  */
 struct gsad_command_response_data
 {
+  gchar *access_token;         ///< Access token cookie value.
+  gchar *refresh_token;        ///< Refresh token cookie value.
+  time_t token_expiration;     ///< Expiration time of the refresh token.
   gboolean allow_caching;      ///> Whether the response may be cached.
   int http_status_code;        ///> HTTP status code.
   content_type_t content_type; ///> Content type. Default is text/html
@@ -74,6 +77,8 @@ gsad_command_response_data_free (gsad_command_response_data_t *data)
 
   g_free (data->content_disposition);
   g_free (data->content_type_string);
+  g_free (data->access_token);
+  g_free (data->refresh_token);
   g_free (data);
 }
 
@@ -237,4 +242,49 @@ gsad_command_response_data_get_content_type_string (
   gsad_command_response_data_t *data)
 {
   return data->content_type_string;
+}
+
+/**
+ * @brief Set token cookies for a response. Empty values remove both cookies.
+ */
+void
+gsad_command_response_data_set_auth_tokens (gsad_command_response_data_t *data,
+                                            const gchar *access,
+                                            const gchar *refresh,
+                                            time_t expiration)
+{
+  g_free (data->access_token);
+  g_free (data->refresh_token);
+  data->access_token = g_strdup (access);
+  data->refresh_token = g_strdup (refresh);
+  data->token_expiration = expiration;
+}
+
+/**
+ * @brief Get the access token cookie value.
+ */
+const gchar *
+gsad_command_response_data_get_access_token (gsad_command_response_data_t *data)
+{
+  return data->access_token;
+}
+
+/**
+ * @brief Get the refresh token cookie value.
+ */
+const gchar *
+gsad_command_response_data_get_refresh_token (
+  gsad_command_response_data_t *data)
+{
+  return data->refresh_token;
+}
+
+/**
+ * @brief Get the refresh token expiration time. 
+ */
+time_t
+gsad_command_response_data_get_token_expiration (
+  gsad_command_response_data_t *data)
+{
+  return data->token_expiration;
 }
