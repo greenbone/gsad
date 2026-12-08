@@ -280,7 +280,7 @@ gsad_command_response_data_get_refresh_token (
 }
 
 /**
- * @brief Get the refresh token expiration time. 
+ * @brief Get the refresh token expiration time.
  */
 time_t
 gsad_command_response_data_get_token_expiration (
