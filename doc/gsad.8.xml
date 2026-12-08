@@ -83,7 +83,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
     <option>
       <p><opt>--user-session-limit=<arg>MAX_SESSIONS</arg></opt></p>
       <optdesc>
-        <p>Set maximum number of active sessions per user. 0 for unlimited.</p>
+        <p>Set maximum number of active password sessions per user. Ignored with --jwt-requested. 0 for unlimited.</p>
       </optdesc>
     </option>
 

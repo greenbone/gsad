@@ -155,7 +155,8 @@ gsad_args_parse (int argc, char **argv, gsad_args_t *args)
      "Set Cross-Origin Resource Sharing (CORS) allow origin http header ",
      "<cors>"},
     {"user-session-limit", 0, 0, G_OPTION_ARG_INT, &args->user_session_limit,
-     "Set maximum number of active sessions per user. 0 for unlimited. "
+     "Set maximum number of active password sessions per user. Ignored with "
+     "--jwt-requested. 0 for unlimited. "
      "Defaults to 0.",
      "<max-sessions>"},
     {"log-config", 0, 0, G_OPTION_ARG_FILENAME, &gsad_log_config_filename,

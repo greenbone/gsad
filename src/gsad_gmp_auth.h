@@ -12,12 +12,19 @@
 #define _GSAD_GMP_AUTH_H
 
 #include <glib.h> /* for gchar */
+#include <time.h>
 
 int
 authenticate_gmp (const gchar *, const gchar *, gchar **, gchar **, gchar **,
-                  gchar **);
+                  gchar **, gchar **, time_t *);
 
 int
 logout_gmp (const gchar *username, const gchar *password);
+
+int
+refresh_tokens_gmp (const gchar *, const gchar *, gchar **, gchar **, time_t *);
+
+int
+logout_tokens_gmp (const gchar *, const gchar *);
 
 #endif /* _GSAD_GMP_AUTH_H */

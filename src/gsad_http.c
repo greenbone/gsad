@@ -443,6 +443,35 @@ gsad_http_send_response_for_content (gsad_http_connection_t *connection,
 }
 
 /**
+ * @brief Attach or remove an HttpOnly authentication cookie.
+ */
+static gsad_http_result_t
+attach_token_cookie (gsad_http_response_t *response, const gchar *name,
+                     const gchar *token, time_t expiration)
+{
+  gsad_settings_t *settings = gsad_settings_get_global_settings ();
+  gint64 max_age = MAX ((gint64) expiration - (gint64) time (NULL), 0);
+  gchar *value;
+  int ret;
+
+  if (token == NULL)
+    return MHD_YES;
+  if (strspn (
+        token,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+      != strlen (token))
+    return MHD_NO;
+
+  value = g_strdup_printf (
+    "%s=%s; Max-Age=%" G_GINT64_FORMAT "; Path=/; HttpOnly; SameSite=Strict%s",
+    name, token, *token ? max_age : 0,
+    gsad_settings_enable_secure_cookie (settings) ? "; Secure" : "");
+  ret = MHD_add_response_header (response, "Set-Cookie", value);
+  g_free (value);
+  return ret;
+}
+
+/**
  * @brief Send response
  *
  * The passed response data will be freed and can't be used afterwards
@@ -466,6 +495,22 @@ gsad_http_send_response (gsad_http_connection_t *connection,
   int status_code;
 
   if (gsad_http_attach_remove_sid (response, sid) == MHD_NO)
+    {
+      gsad_command_response_data_free (response_data);
+      MHD_destroy_response (response);
+      return MHD_NO;
+    }
+
+  if (attach_token_cookie (
+        response, ACCESS_TOKEN_COOKIE_NAME,
+        gsad_command_response_data_get_access_token (response_data),
+        gsad_command_response_data_get_token_expiration (response_data))
+        == MHD_NO
+      || attach_token_cookie (
+           response, REFRESH_TOKEN_COOKIE_NAME,
+           gsad_command_response_data_get_refresh_token (response_data),
+           gsad_command_response_data_get_token_expiration (response_data))
+           == MHD_NO)
     {
       gsad_command_response_data_free (response_data);
       MHD_destroy_response (response);

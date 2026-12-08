@@ -32,6 +32,7 @@
 #include "gsad_validator.h" /* for gsad_validator_* */
 
 #include <assert.h>
+#include <errno.h>
 #include <glib.h>
 #include <gvm/base/cvss.h> /* for get_cvss_score_from_base_metrics */
 #include <gvm/gmp/gmp.h>
@@ -22815,6 +22816,178 @@ get_features_gmp (gvm_connection_t *connection, gsad_credentials_t *credentials,
 }
 
 /**
+ * @brief Read the token pair and its expiration from a GMP response.
+ *
+ * @return 0 success, -1 missing or malformed token data.
+ */
+static int
+read_auth_tokens (entity_t entity, gchar **access, gchar **refresh,
+                  time_t *expiration)
+{
+  entity_t access_entity = entity_child (entity, "token");
+  entity_t refresh_entity = entity_child (entity, "refresh_token");
+  entity_t expiration_entity =
+    entity_child (entity, "refresh_token_expiration_time");
+  const gchar *text;
+  gchar *end;
+  gint64 value;
+
+  if (!access_entity || !refresh_entity || !expiration_entity)
+    return -1;
+  if (!entity_text (access_entity) || !*entity_text (access_entity)
+      || !entity_text (refresh_entity) || !*entity_text (refresh_entity))
+    return -1;
+  text = entity_text (expiration_entity);
+  if (!text || !*text || strspn (text, "0123456789") != strlen (text))
+    return -1;
+  errno = 0;
+  value = g_ascii_strtoll (text, &end, 10);
+  if (errno || *end || value <= time (NULL) || (time_t) value != value)
+    return -1;
+
+  *access = g_strdup (entity_text (access_entity));
+  *refresh = g_strdup (entity_text (refresh_entity));
+  *expiration = value;
+  return 0;
+}
+
+/**
+ * @brief Exchange tokens with the manager before GMP authentication.
+ *
+ * @return 0 success, 2 invalid tokens, 3 timeout, 4 manager unavailable, -1
+ * error.
+ */
+static int
+auth_token_command_gmp (const gchar *command, const gchar *access,
+                        const gchar *refresh, entity_t *response)
+{
+  gvm_connection_t connection = {.socket = -1};
+  const gchar *status;
+  int ret;
+
+  *response = NULL;
+  if (!access || !*access || !refresh || !*refresh)
+    return 2;
+  ret = gsad_manager_connect (&connection);
+  if (ret)
+    return ret;
+  if (str_equal (command, "logout"))
+    ret = gvm_connection_sendf_xml_quiet (
+      &connection,
+      "<logout token=\"1\"><token>%s</token>"
+      "<refresh_token>%s</refresh_token></logout>",
+      access, refresh);
+  else
+    ret = gvm_connection_sendf_xml_quiet (
+      &connection,
+      "<refresh_token><token>%s</token>"
+      "<refresh_token>%s</refresh_token></refresh_token>",
+      access, refresh);
+  if (!ret)
+    ret = try_read_entity_c (&connection, 0, response);
+  gvm_connection_close (&connection);
+  if (ret)
+    {
+      if (*response)
+        free_entity (*response);
+      *response = NULL;
+      return ret == -4 ? 3 : -1;
+    }
+  status = entity_attribute (*response, "status");
+  if (!status || !entity_name (*response))
+    return -1;
+  gchar *expected = g_strdup_printf ("%s_response", command);
+  gboolean valid = str_equal (entity_name (*response), expected);
+  g_free (expected);
+  if (!valid)
+    return -1;
+  if (str_equal (status, "200"))
+    return 0;
+  if (str_equal (status, "400") || str_equal (status, "401"))
+    return 2;
+  if (str_equal (status, "503"))
+    return 4;
+  return -1;
+}
+
+/**
+ * @brief Rotate the supplied token pair.
+ */
+int
+refresh_tokens_gmp (const gchar *access, const gchar *refresh,
+                    gchar **new_access, gchar **new_refresh, time_t *expiration)
+{
+  entity_t entity = NULL;
+  int ret;
+
+  *new_access = NULL;
+  *new_refresh = NULL;
+  *expiration = 0;
+  ret = auth_token_command_gmp ("refresh_token", access, refresh, &entity);
+  if (ret == 0)
+    ret = read_auth_tokens (entity, new_access, new_refresh, expiration);
+  if (entity)
+    free_entity (entity);
+  return ret;
+}
+
+/**
+ * @brief Revoke the session identified by the supplied token pair.
+ */
+int
+logout_tokens_gmp (const gchar *access, const gchar *refresh)
+{
+  entity_t entity = NULL;
+  int ret = auth_token_command_gmp ("logout", access, refresh, &entity);
+  if (entity)
+    free_entity (entity);
+  return ret;
+}
+
+/**
+ * @brief Authenticate and read both tokens from the login response.
+ */
+static int
+authenticate_tokens_gmp (gvm_connection_t *connection, const gchar *username,
+                         const gchar *password, gchar **timezone,
+                         gchar **access, gchar **refresh, time_t *expiration)
+{
+  entity_t entity = NULL;
+  const gchar *status;
+  int ret = gsad_manager_connect (connection);
+  if (ret)
+    return ret;
+  ret = gvm_connection_sendf_xml_quiet (
+    connection,
+    "<authenticate token=\"1\"><credentials>"
+    "<username>%s</username><password>%s</password>"
+    "</credentials></authenticate>",
+    username, password);
+  if (!ret)
+    ret = try_read_entity_c (connection, 0, &entity);
+  if (ret)
+    {
+      if (entity)
+        free_entity (entity);
+      return ret == -4 ? 3 : -1;
+    }
+  status = entity_attribute (entity, "status");
+  if (!str_equal (entity_name (entity), "authenticate_response") || !status)
+    ret = -1;
+  else if (!str_equal (status, "200"))
+    ret = str_equal (status, "503") ? 4 : 2;
+  else
+    {
+      ret = read_auth_tokens (entity, access, refresh, expiration);
+      entity_t tz = entity_child (entity, "timezone");
+      if (!ret && tz)
+        *timezone = g_strdup (entity_text (tz));
+    }
+  free_entity (entity);
+  return ret;
+}
+
+/**
  * @brief Check authentication credentials.
  *
  * @param[in]  username      Username.
@@ -22822,18 +22995,19 @@ get_features_gmp (gvm_connection_t *connection, gsad_credentials_t *credentials,
  * @param[out] timezone      Timezone.
  * @param[out] capabilities  Capabilities of manager.
  * @param[out] language      User Interface Language, or NULL.
- * @param[out] pw_warning    Password warning message, NULL if password is OK.
  * @param[out] jwt           JWT value, NULL if not requested.
+ * @param[out] refresh_token Refresh token, NULL if not requested.
+ * @param[out] expiration    Refresh token expiration as Unix seconds.
  *
  * @return 0 if valid, 1 manager down, 2 failed, 3 timeout, -1 error.
  */
 int
 authenticate_gmp (const gchar *username, const gchar *password,
                   gchar **timezone, gchar **capabilities, gchar **language,
-                  gchar **jwt)
+                  gchar **jwt, gchar **refresh_token, time_t *expiration)
 {
   gsad_settings_t *gsad_global_settings = gsad_settings_get_global_settings ();
-  gvm_connection_t connection;
+  gvm_connection_t connection = {.socket = -1};
   gmp_authenticate_info_opts_t auth_opts;
 
   auth_opts = gmp_authenticate_info_opts_defaults;
@@ -22844,7 +23018,12 @@ authenticate_gmp (const gchar *username, const gchar *password,
     gsad_settings_is_jwt_requested (gsad_global_settings);
   auth_opts.jwt = jwt;
 
-  int auth = gsad_manager_connect_with_auth_opts (&connection, auth_opts);
+  int auth;
+  if (auth_opts.jwt_requested)
+    auth = authenticate_tokens_gmp (&connection, username, password, timezone,
+                                    jwt, refresh_token, expiration);
+  else
+    auth = gsad_manager_connect_with_auth_opts (&connection, auth_opts);
   if (auth == 0)
     {
       entity_t entity;
@@ -23015,10 +23194,14 @@ login (gsad_http_connection_t *con, params_t *params,
   int ret, status;
   gsad_authentication_reason_t auth_reason;
   gsad_credentials_t *credentials;
-  gchar *timezone;
-  gchar *capabilities;
-  gchar *language;
+  gchar *timezone = NULL;
+  gchar *capabilities = NULL;
+  gchar *language = NULL;
   gchar *jwt = NULL;
+  gchar *refresh_token = NULL;
+  time_t expiration = 0;
+  gboolean jwt_requested =
+    gsad_settings_is_jwt_requested (gsad_settings_get_global_settings ());
 
   const char *password = params_value (params, "password");
   const char *login = params_value (params, "login");
@@ -23029,7 +23212,7 @@ login (gsad_http_connection_t *con, params_t *params,
   if (login && password)
     {
       ret = authenticate_gmp (login, password, &timezone, &capabilities,
-                              &language, &jwt);
+                              &language, &jwt, &refresh_token, &expiration);
       if (ret)
         {
           switch (ret)
@@ -23052,6 +23235,12 @@ login (gsad_http_connection_t *con, params_t *params,
           g_warning ("Authentication failure for '%s' from %s. "
                      "Status was %d.",
                      login ?: "", client_address, ret);
+          g_free (timezone);
+          g_free (capabilities);
+          g_free (language);
+          g_free (jwt);
+          g_free (refresh_token);
+          gsad_command_response_data_free (response_data);
           return gsad_http_send_reauthentication (con, status, auth_reason);
         }
       else
@@ -23060,7 +23249,7 @@ login (gsad_http_connection_t *con, params_t *params,
             gsad_user_new_with_data (login, password, timezone, capabilities,
                                      language, client_address, jwt);
 
-          int add_user = gsad_user_session_add (user);
+          int add_user = jwt_requested ? 0 : gsad_user_session_add (user);
           if (add_user)
             {
               status = MHD_HTTP_FORBIDDEN;
@@ -23074,6 +23263,9 @@ login (gsad_http_connection_t *con, params_t *params,
               g_free (capabilities);
               g_free (language);
               g_free (jwt);
+              g_free (refresh_token);
+              gsad_user_free (user);
+              gsad_command_response_data_free (response_data);
 
               return gsad_http_send_reauthentication (con, status, auth_reason);
             }
@@ -23087,14 +23279,27 @@ login (gsad_http_connection_t *con, params_t *params,
 
           // we just created the user so we can assume that the session duration
           // is the max duration
-          time_t session_duration = gsad_user_session_get_max_duration ();
-          gchar *message =
-            g_strdup_printf ("<duration>%ld</duration>", session_duration);
+          time_t session_duration = jwt ? expiration - time (NULL)
+                                        : gsad_user_session_get_max_duration ();
+          gchar *message;
+          if (jwt)
+            {
+              gsad_command_response_data_set_auth_tokens (
+                response_data, jwt, refresh_token, expiration);
+              message = g_strdup_printf ("<duration>%ld</duration>"
+                                         "<refresh_token_expiration_time>%ld</"
+                                         "refresh_token_expiration_time>",
+                                         session_duration, expiration);
+            }
+          else
+            message =
+              g_strdup_printf ("<duration>%ld</duration>", session_duration);
           gchar *data =
             gsad_http_create_envelope (credentials, message, response_data);
 
-          ret = gsad_http_create_response (con, data, response_data,
-                                           gsad_user_get_cookie (user));
+          ret = gsad_http_create_response (
+            con, data, response_data,
+            jwt_requested ? NULL : gsad_user_get_cookie (user));
 
           gsad_user_free (user);
 
@@ -23104,6 +23309,7 @@ login (gsad_http_connection_t *con, params_t *params,
           g_free (capabilities);
           g_free (language);
           g_free (jwt);
+          g_free (refresh_token);
 
           return ret;
         }

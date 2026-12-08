@@ -17,6 +17,9 @@
 #include <gvm/util/serverutils.h> /* for gvm_connection_t */
 
 int
+gsad_manager_connect (gvm_connection_t *);
+
+int
 gsad_manager_connect_with_credentials (gvm_connection_t *connection,
                                        gsad_credentials_t *credentials);
 

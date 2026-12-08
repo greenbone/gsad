@@ -7,12 +7,15 @@
 
 #include "gsad_credentials.h" /* for gsad_credentials_t and related functions */
 #include "gsad_gmp.h"         /* for manager_connect */
+#include "gsad_gmp_auth.h"
 #include "gsad_http_handler.h"
 #include "gsad_i18n.h"         /* for accept_language_to_env_fmt */
 #include "gsad_manager.h"      /* for gsad_manager_connect_with_credentials */
 #include "gsad_params_mhd.h"   /* for params_mhd_add */
 #include "gsad_session.h"      /* for gsad_session_logout_user */
+#include "gsad_settings.h"
 #include "gsad_user_session.h" /* for gsad_user_session_find */
+#include "gsad_utils.h"
 #include "validator.h"         /* for gvm_validate */
 
 #include <gvm/base/networking.h>  /* for INET6_ADDRSTRLEN */
@@ -32,6 +35,52 @@
  * @brief Validator instance for http params
  */
 validator_t http_validator;
+
+/**
+ * @brief Check the origin of requests carrying authentication cookies.
+ */
+static gboolean
+auth_cookie_origin_allowed (gsad_http_connection_t *connection)
+{
+  const gchar *origin =
+    MHD_lookup_connection_value (connection, MHD_HEADER_KIND, "Origin");
+  const gchar *host =
+    MHD_lookup_connection_value (connection, MHD_HEADER_KIND, "Host");
+  const gchar *site =
+    MHD_lookup_connection_value (connection, MHD_HEADER_KIND, "Sec-Fetch-Site");
+  const gchar *cors =
+    gsad_settings_get_http_cors_origin (gsad_settings_get_global_settings ());
+  gboolean allowed;
+  gchar *http_origin, *https_origin, *referer_origin = NULL;
+
+  if (!origin)
+    {
+      const gchar *referer, *authority, *path;
+      if (!site || str_equal (site, "same-origin") || str_equal (site, "none"))
+        return TRUE;
+      referer =
+        MHD_lookup_connection_value (connection, MHD_HEADER_KIND, "Referer");
+      if (!referer
+          || !(g_str_has_prefix (referer, "http://")
+               || g_str_has_prefix (referer, "https://")))
+        return FALSE;
+      authority = strstr (referer, "://") + 3;
+      path = strchr (authority, '/');
+      referer_origin =
+        path ? g_strndup (referer, path - referer) : g_strdup (referer);
+      origin = referer_origin;
+    }
+  http_origin = g_strdup_printf ("http://%s", host ? host : "");
+  https_origin = g_strdup_printf ("https://%s", host ? host : "");
+  allowed = (cors && *cors && str_equal (origin, cors))
+            || (host
+                && (str_equal (origin, http_origin)
+                    || str_equal (origin, https_origin)));
+  g_free (http_origin);
+  g_free (https_origin);
+  g_free (referer_origin);
+  return allowed;
+}
 
 /**
  * @brief A handler for validating the URL of incoming HTTP requests.
@@ -60,6 +109,18 @@ gsad_http_handle_validate (gsad_http_handler_t *handler_next,
   const gchar *url = gsad_connection_info_get_url (con_info);
 
   g_debug ("Validating url %s", url);
+
+  if (gsad_settings_is_jwt_requested (gsad_settings_get_global_settings ())
+      && (g_str_has_prefix (url ? url : "", "/refresh_token")
+          || g_str_has_prefix (url ? url : "", "/logout")
+          || MHD_lookup_connection_value (connection, MHD_COOKIE_KIND,
+                                          ACCESS_TOKEN_COOKIE_NAME)
+          || MHD_lookup_connection_value (connection, MHD_COOKIE_KIND,
+                                          REFRESH_TOKEN_COOKIE_NAME))
+      && !auth_cookie_origin_allowed (connection))
+    return gsad_http_send_response_for_content (
+      connection, "", MHD_HTTP_FORBIDDEN, NULL, GSAD_CONTENT_TYPE_TEXT_HTML,
+      NULL, 0);
 
   /* If called with undefined URL, abort request handler. */
   if (url == NULL || url[0] == '\0')
@@ -148,6 +209,9 @@ gsad_http_get_jwt_from_connection (gsad_http_connection_t *connection)
     {
       return bearer + strlen ("Bearer ");
     }
+  if (gsad_settings_is_jwt_requested (gsad_settings_get_global_settings ()))
+    return MHD_lookup_connection_value (connection, MHD_COOKIE_KIND,
+                                        ACCESS_TOKEN_COOKIE_NAME);
   return NULL;
 }
 
@@ -365,6 +429,77 @@ gsad_http_handle_setup_credentials (gsad_http_handler_t *handler_next,
 }
 
 /**
+ * @brief Rotate tokens or revoke the current login session using cookies.
+ */
+static gsad_http_result_t
+handle_auth_tokens (gsad_http_connection_t *connection, gboolean logout)
+{
+  const gchar *access = MHD_lookup_connection_value (
+    connection, MHD_COOKIE_KIND, ACCESS_TOKEN_COOKIE_NAME);
+  const gchar *refresh = MHD_lookup_connection_value (
+    connection, MHD_COOKIE_KIND, REFRESH_TOKEN_COOKIE_NAME);
+  gsad_command_response_data_t *response_data =
+    gsad_command_response_data_new ();
+  gchar *new_access = NULL, *new_refresh = NULL;
+  time_t expiration = 0;
+  gchar *body;
+  int ret, status;
+
+  if (logout)
+    ret = logout_tokens_gmp (access, refresh);
+  else
+    ret = refresh_tokens_gmp (access, refresh, &new_access, &new_refresh,
+                              &expiration);
+
+  if (ret == 0)
+    status = MHD_HTTP_OK;
+  else if (ret == 2)
+    status = MHD_HTTP_UNAUTHORIZED;
+  else if (ret == 3 || ret == 4)
+    status = MHD_HTTP_SERVICE_UNAVAILABLE;
+  else
+    status = MHD_HTTP_INTERNAL_SERVER_ERROR;
+  gsad_command_response_data_set_status_code (response_data, status);
+  gsad_command_response_data_set_content_type (response_data,
+                                               GSAD_CONTENT_TYPE_APP_XML);
+  if (ret == 0 && !logout)
+    {
+      gsad_credentials_t *credentials = gsad_credentials_new ();
+      gsad_credentials_set_jwt (credentials, new_access);
+      gsad_command_response_data_set_auth_tokens (response_data, new_access,
+                                                  new_refresh, expiration);
+      gchar *metadata = g_strdup_printf (
+        "<duration>%ld</duration>"
+        "<refresh_token_expiration_time>%ld</refresh_token_expiration_time>",
+        expiration - time (NULL), expiration);
+      body = gsad_http_create_envelope (credentials, metadata, response_data);
+      gsad_credentials_free (credentials);
+    }
+  else
+    {
+      if (logout || ret == 0 || ret == 2)
+        gsad_command_response_data_set_auth_tokens (response_data, "", "", 0);
+      body = g_strdup ("");
+    }
+  g_free (new_access);
+  g_free (new_refresh);
+  return gsad_http_create_response (connection, body, response_data,
+                                    logout ? REMOVE_SID : NULL);
+}
+
+/**
+ * @brief Handle POST /refresh_token in JWT mode.
+ */
+gsad_http_result_t
+gsad_http_handle_refresh_token (gsad_http_handler_t *handler_next,
+                                void *handler_data,
+                                gsad_http_connection_t *connection,
+                                gsad_connection_info_t *con_info, void *data)
+{
+  return handle_auth_tokens (connection, FALSE);
+}
+
+/**
  * @brief Handler for processing logout requests
  *
  * @param[in] handler_next The next handler in the chain (not used in this
@@ -386,6 +521,9 @@ gsad_http_handle_logout (gsad_http_handler_t *handler_next, void *handler_data,
                          gsad_http_connection_t *connection,
                          gsad_connection_info_t *con_info, void *data)
 {
+  if (gsad_settings_is_jwt_requested (gsad_settings_get_global_settings ()))
+    return handle_auth_tokens (connection, TRUE);
+
   gsad_user_t *user = (gsad_user_t *) data;
 
   if (user)
