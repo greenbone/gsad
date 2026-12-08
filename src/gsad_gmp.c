@@ -3484,9 +3484,25 @@ save_agent_group_task_gmp (gvm_connection_t *connection,
                      "<agent_group id=\"%s\"/>"
                      "<schedule id=\"%s\"/>"
                      "<schedule_periods>%s</schedule_periods>"
+                     "<preferences>"
+                     "<preference>"
+                     "<scanner_name>in_assets</scanner_name>"
+                     "<value>%s</value>"
+                     "</preference>"
+                     "<preference>"
+                     "<scanner_name>assets_apply_overrides</scanner_name>"
+                     "<value>%s</value>"
+                     "</preference>"
+                     "<preference>"
+                     "<scanner_name>assets_min_qod</scanner_name>"
+                     "<value>%s</value>"
+                     "</preference>"
+                     "</preferences>"
                      "</modify_task>",
                      name, comment, agent_group_id, schedule_id,
-                     schedule_periods);
+                     schedule_periods,
+                     str_equal (in_assets, "1") ? "yes" : "no",
+                     str_equal (apply_overrides, "1") ? "yes" : "no", min_qod);
 
   /* Send */
   ret =
