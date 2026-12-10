@@ -444,11 +444,22 @@ handle_auth_tokens (gsad_http_connection_t *connection, gboolean logout)
   time_t expiration = 0;
   gchar *body;
   int ret, status;
+  const gchar *renew_value =
+    MHD_lookup_connection_value (connection, MHD_GET_ARGUMENT_KIND, "renew");
+  gboolean renew = renew_value == NULL || strcmp (renew_value, "0");
 
+  if (!logout && renew_value && strcmp (renew_value, "0")
+      && strcmp (renew_value, "1"))
+    {
+      gsad_command_response_data_set_status_code (response_data,
+                                                  MHD_HTTP_BAD_REQUEST);
+      return gsad_http_create_response (connection, g_strdup (""),
+                                        response_data, NULL);
+    }
   if (logout)
     ret = logout_tokens_gmp (access, refresh);
   else
-    ret = refresh_tokens_gmp (access, refresh, &new_access, &new_refresh,
+    ret = refresh_tokens_gmp (access, refresh, renew, &new_access, &new_refresh,
                               &expiration);
 
   if (ret == 0)

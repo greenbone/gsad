@@ -22875,7 +22875,8 @@ read_auth_tokens (entity_t entity, gchar **access, gchar **refresh,
  */
 static int
 auth_token_command_gmp (const gchar *command, const gchar *access,
-                        const gchar *refresh, entity_t *response)
+                        const gchar *refresh, gboolean renew,
+                        entity_t *response)
 {
   gvm_connection_t connection = {.socket = -1};
   const gchar *status;
@@ -22896,9 +22897,9 @@ auth_token_command_gmp (const gchar *command, const gchar *access,
   else
     ret = gvm_connection_sendf_xml_quiet (
       &connection,
-      "<refresh_token><token>%s</token>"
+      "<refresh_token renew=\"%d\"><token>%s</token>"
       "<refresh_token>%s</refresh_token></refresh_token>",
-      access, refresh);
+      renew, access, refresh);
   if (!ret)
     ret = try_read_entity_c (&connection, 0, response);
   gvm_connection_close (&connection);
@@ -22930,7 +22931,7 @@ auth_token_command_gmp (const gchar *command, const gchar *access,
  * @brief Rotate the supplied token pair.
  */
 int
-refresh_tokens_gmp (const gchar *access, const gchar *refresh,
+refresh_tokens_gmp (const gchar *access, const gchar *refresh, gboolean renew,
                     gchar **new_access, gchar **new_refresh, time_t *expiration)
 {
   entity_t entity = NULL;
@@ -22939,7 +22940,8 @@ refresh_tokens_gmp (const gchar *access, const gchar *refresh,
   *new_access = NULL;
   *new_refresh = NULL;
   *expiration = 0;
-  ret = auth_token_command_gmp ("refresh_token", access, refresh, &entity);
+  ret =
+    auth_token_command_gmp ("refresh_token", access, refresh, renew, &entity);
   if (ret == 0)
     ret = read_auth_tokens (entity, new_access, new_refresh, expiration);
   if (entity)
@@ -22954,7 +22956,7 @@ int
 logout_tokens_gmp (const gchar *access, const gchar *refresh)
 {
   entity_t entity = NULL;
-  int ret = auth_token_command_gmp ("logout", access, refresh, &entity);
+  int ret = auth_token_command_gmp ("logout", access, refresh, FALSE, &entity);
   if (entity)
     free_entity (entity);
   return ret;
