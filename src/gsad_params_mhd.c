@@ -307,6 +307,10 @@ params_mhd_validate_values (const gchar *parent_name, void *params)
     {
       gchar *item_name;
 
+      /* Already rejected by an earlier pass. Preserve original_value. */
+      if (param->value == NULL && param->original_value != NULL)
+        continue;
+
       if ((g_utf8_validate (name, -1, NULL) == FALSE))
         {
           param->original_value = param->value;
@@ -396,29 +400,35 @@ params_mhd_validate (void *params)
       param_t *param;
       param = (param_t *) value;
 
-      param->valid_utf8 =
-        (g_utf8_validate (name, -1, NULL)
-         && (param->value == NULL || g_utf8_validate (param->value, -1, NULL)));
-
-      if ((!g_str_has_prefix (name, "osp_pref_")
-           && gvm_validate (validator, name, param->value)))
+      /* Skip scalar validation if an earlier pass rejected the value. */
+      if (param->value != NULL || param->original_value == NULL)
         {
-          param->original_value = param->value;
-          param->value = NULL;
-          param->valid = 0;
-          param->valid_utf8 = 0;
-        }
-      else
-        {
-          const gchar *alias_for;
+          param->valid_utf8 =
+            (g_utf8_validate (name, -1, NULL)
+             && (param->value == NULL
+                 || g_utf8_validate (param->value, -1, NULL)));
 
-          param->valid = 1;
+          if ((!g_str_has_prefix (name, "osp_pref_")
+               && gvm_validate (validator, name, param->value)))
+            {
+              param->original_value = param->value;
+              param->value = NULL;
+              param->valid = 0;
+              param->valid_utf8 = 0;
+            }
+          else
+            {
+              const gchar *alias_for;
 
-          alias_for = gvm_validator_alias_for (validator, name);
-          if ((param->value && (strcmp ((gchar *) name, "number") == 0))
-              || (alias_for && (strcmp ((gchar *) alias_for, "number") == 0)))
-            /* Remove any leading or trailing space from numbers. */
-            param->value = g_strstrip (param->value);
+              param->valid = 1;
+
+              alias_for = gvm_validator_alias_for (validator, name);
+              if ((param->value && (strcmp ((gchar *) name, "number") == 0))
+                  || (alias_for
+                      && (strcmp ((gchar *) alias_for, "number") == 0)))
+                /* Remove any leading or trailing space from numbers. */
+                param->value = g_strstrip (param->value);
+            }
         }
 
       if (param->values)
