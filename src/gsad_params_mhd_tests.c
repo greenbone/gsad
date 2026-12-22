@@ -5,6 +5,7 @@
 
 #include "gsad_params.h"
 #include "gsad_params_mhd.h"
+#include "gsad_validator.h"
 
 #include <cgreen/cgreen.h>
 
@@ -12,9 +13,11 @@ Describe (gsad_params_mhd);
 
 BeforeEach (gsad_params_mhd)
 {
+  gsad_init_validator ();
 }
 AfterEach (gsad_params_mhd)
 {
+  gsad_reset_validator ();
 }
 
 static void
@@ -367,6 +370,72 @@ Ensure (gsad_params_mhd, should_handle_object_types_in_params_mhd_append)
   params_free (params);
 }
 
+static void
+check_repeated_validation (params_t *params, const param_t *accepted,
+                           const char *accepted_value, const param_t *rejected)
+{
+  assert_that (accepted, is_not_null);
+  assert_that (rejected, is_not_null);
+  const char *original_value = rejected->value;
+  assert_that (original_value, is_not_null);
+
+  for (int pass = 0; pass < 2; pass++)
+    {
+      params_mhd_validate (params);
+
+      assert_that (accepted->value, is_equal_to_string (accepted_value));
+      assert_that (accepted->valid, is_true);
+      assert_that (accepted->valid_utf8, is_true);
+
+      assert_that (rejected->value, is_null);
+      assert_that (rejected->original_value == original_value, is_true);
+      assert_that (rejected->valid, is_false);
+      assert_that (rejected->valid_utf8, is_false);
+    }
+}
+
+Ensure (gsad_params_mhd, should_preserve_rejected_scalar_on_revalidation)
+{
+  params_t *params = params_new ();
+  param_t *accepted = params_add (params, "login", "user");
+  param_t *rejected = params_add (params, "unknown_test_parameter", "rejected");
+
+  check_repeated_validation (params, accepted, "user", rejected);
+
+  params_free (params);
+}
+
+Ensure (gsad_params_mhd,
+        should_preserve_rejected_hashtable_child_on_revalidation)
+{
+  params_t *params = params_new ();
+
+  params_mhd_add (params, MHD_GET_ARGUMENT_KIND, "sort_fields:1", "name");
+  params_mhd_add (params, MHD_GET_ARGUMENT_KIND, "sort_fields:2", "!");
+
+  params_t *children = params_values (params, "sort_fields:");
+  assert_that (children, is_not_null);
+  check_repeated_validation (params, params_get (children, "1"), "name",
+                             params_get (children, "2"));
+
+  params_free (params);
+}
+
+Ensure (gsad_params_mhd, should_preserve_child_with_invalid_utf8_name)
+{
+  params_t *params = params_new ();
+
+  params_mhd_add (params, MHD_GET_ARGUMENT_KIND, "event_data:valid", "value");
+  params_mhd_add (params, MHD_GET_ARGUMENT_KIND, "event_data:\xff", "value");
+
+  params_t *children = params_values (params, "event_data:");
+  assert_that (children, is_not_null);
+  check_repeated_validation (params, params_get (children, "valid"), "value",
+                             params_get (children, "\xff"));
+
+  params_free (params);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -414,6 +483,14 @@ main (int argc, char **argv)
                          should_handle_object_types_in_params_mhd_add);
   add_test_with_context (suite, gsad_params_mhd,
                          should_handle_object_types_in_params_mhd_append);
+
+  add_test_with_context (suite, gsad_params_mhd,
+                         should_preserve_rejected_scalar_on_revalidation);
+  add_test_with_context (
+    suite, gsad_params_mhd,
+    should_preserve_rejected_hashtable_child_on_revalidation);
+  add_test_with_context (suite, gsad_params_mhd,
+                         should_preserve_child_with_invalid_utf8_name);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
