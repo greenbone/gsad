@@ -263,7 +263,6 @@ gsad_http_handle_request (void *cls, gsad_http_connection_t *connection,
           params = gsad_connection_info_get_params (con_info);
           MHD_get_connection_values (connection, MHD_GET_ARGUMENT_KIND,
                                      params_mhd_add, params);
-          params_mhd_validate (params);
 
           *con_cls = (void *) con_info;
           return MHD_YES;

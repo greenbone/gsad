@@ -560,8 +560,6 @@ gsad_http_handle_login (gsad_http_handler_t *handler_next, void *handler_data,
     gsad_command_response_data_new ();
   char client_address[INET6_ADDRSTRLEN];
 
-  params_mhd_validate (params);
-
   if (gsad_http_get_client_address (connection, client_address))
     {
       gsad_http_send_response_for_content (
